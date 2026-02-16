@@ -14,6 +14,9 @@ import {
 } from 'recharts';
 import { CITATION_HISTORY } from "../data/history";
 import SearchSelect from "../components/SearchSelect.jsx";
+import { computePaperMetrics, topBy } from "../analytics";
+import CitationTrendChart from "../components/CitationTrendChart.jsx";
+
 
 
 function parseYearMonth(ym) {
@@ -57,19 +60,29 @@ function toYearNumber(paperYear) {
 }
 
 function splitKeywords(p) {
-  return String(p.keywords || "")
-    .split(";")
-    .map((x) => x.trim())
+  // keywords are now generated as string[] in papers.ts
+  const kws = Array.isArray(p?.keywords) ? p.keywords : [];
+  return kws
+    .map((x) => String(x).trim())
     .filter(Boolean);
 }
 
+function normalizeAuthorName(name) {
+  return String(name || "")
+    .replace(/\u00A0/g, " ")
+    .trim()
+    .replace(/,+$/g, "")
+    .replace(/\s+/g, " ");
+}
+
 function splitAuthors(p) {
-  // Prefer semicolon split to avoid breaking "Last, First" formats.
-  return String(p.authors || "")
-    .split(";")
-    .map((x) => x.trim())
+  // authors are now generated as string[] in papers.ts
+  const authors = Array.isArray(p?.authors) ? p.authors : [];
+  return authors
+    .map(normalizeAuthorName)
     .filter(Boolean);
 }
+
 
 function buildYearSeries(papersSubset) {
   const map = new Map(); // year -> count
@@ -172,6 +185,276 @@ function PapersTooltip({ active, label, payload, yearToPapers }) {
     </div>
   );
 }
+
+function ResearchPulse() {
+  const { metricsById, metricsList, qualitySummary } = computePaperMetrics(papers, CITATION_HISTORY);
+
+  // Research views (stable, never grows into 5M/6M buttons)
+  const [view, setView] = useState("SUSTAINED"); // "HOT" | "SUSTAINED" | "LONG"
+  const [robust, setRobust] = useState(true);
+  const [selectedId, setSelectedId] = useState(null);
+
+  const paperById = useMemo(() => {
+    const m = new Map();
+    for (const p of papers || []) m.set(p.id, p);
+    return m;
+  }, []);
+
+  // Robust scoring: penalize missing/suspect so anomalies don't dominate ranks
+  const qualityPenalty = (q) => {
+    if (!robust) return 0;
+    if (q === "OK") return 0;
+    if (q === "MISSING") return 30;        // moderate penalty
+    if (q === "SUSPECT_JUMP") return 60;   // stronger penalty
+    if (q === "NO_HISTORY") return 80;     // strongest penalty
+    return 40;
+  };
+
+  const scored = useMemo(() => {
+    const xs = (metricsList || []).map((m) => {
+      // Base score depends on the research view
+      let base = 0;
+
+      if (view === "HOT") {
+        // short-term heat
+        base = m.delta1m;
+      } else if (view === "SUSTAINED") {
+        // sustained momentum (already computed in momentumScore)
+        base = m.momentumScore;
+      } else if (view === "LONG") {
+        // long-run impact: primarily total citations, with a tiny nudge from recent growth
+        // so ties are reasonable without turning this into a short-term list
+        base = m.currentCitations + 0.05 * m.delta3m;
+      }
+
+      const score = base - qualityPenalty(m.qualityFlag);
+
+      return { ...m, _score: score, _base: base };
+    });
+
+    xs.sort((a, b) => (b._score ?? 0) - (a._score ?? 0));
+    return xs;
+  }, [metricsList, view, robust]);
+
+  const top = scored.slice(0, 12);
+
+  const activeId = selectedId || top?.[0]?.id || null;
+  const active = activeId ? metricsById[activeId] : null;
+  const activePaper = activeId ? paperById.get(activeId) : null;
+
+  const viewLabel =
+    view === "HOT" ? "Hot Now" : view === "SUSTAINED" ? "Sustained Momentum" : "Long-run Impact";
+
+  const headline = active
+    ? `${viewLabel}: “${active.title}”`
+    : "No ranking data available.";
+
+  const metricLine = active
+    ? `Current ${active.currentCitations} · +${active.delta1m} (1M) · +${active.delta3m} (3M)`
+    : "";
+
+  const badgeForQuality = (q) => {
+    if (q === "OK") return null;
+    const text = q === "SUSPECT_JUMP" ? "Check spike" : q === "MISSING" ? "Missing month" : "Low coverage";
+    return (
+      <span className="ml-2 inline-flex items-center rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-black uppercase tracking-[0.14em] text-amber-700">
+        {text}
+      </span>
+    );
+  };
+
+  return (
+    <div className="mb-6">
+      {/* Header */}
+      <div className="flex items-start justify-between gap-4 mb-4">
+        <div>
+          <div className="text-[10px] font-black uppercase tracking-[0.22em] text-[color:var(--muted2)]">
+            Research Pulse
+          </div>
+          <div className="mt-2 text-[color:var(--text)] font-black text-xl">
+            {headline}
+            {badgeForQuality(active?.qualityFlag)}
+          </div>
+          <div className="mt-1 text-sm text-[color:var(--muted)] font-semibold">
+            {metricLine}
+          </div>
+          <div className="mt-1 text-sm text-[color:var(--muted)] font-semibold">
+            Workflow: pick a research view → click a paper → verify with the trend → open the source.
+          </div>
+        </div>
+
+        {/* Controls */}
+        <div className="flex flex-col items-end gap-2">
+          <div className="flex gap-2 bg-white border border-[color:var(--border)] rounded-full p-1">
+            <button
+              type="button"
+              onClick={() => setView("HOT")}
+              className={
+                "px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-[0.14em] " +
+                (view === "HOT" ? "bg-black text-white" : "text-[color:var(--muted2)]")
+              }
+            >
+              Hot Now
+            </button>
+            <button
+              type="button"
+              onClick={() => setView("SUSTAINED")}
+              className={
+                "px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-[0.14em] " +
+                (view === "SUSTAINED" ? "bg-black text-white" : "text-[color:var(--muted2)]")
+              }
+            >
+              Sustained
+            </button>
+            <button
+              type="button"
+              onClick={() => setView("LONG")}
+              className={
+                "px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-[0.14em] " +
+                (view === "LONG" ? "bg-black text-white" : "text-[color:var(--muted2)]")
+              }
+            >
+              Long-run
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setRobust((x) => !x)}
+            className={
+              "inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[10px] font-black uppercase tracking-[0.14em] " +
+              (robust ? "border-black bg-black text-white" : "border-[color:var(--border)] bg-white text-[color:var(--muted2)]")
+            }
+            title="Robust ranking penalizes missing/suspect series so anomalies don't dominate the leaderboard."
+          >
+            Robust ranking
+            <span className={"text-[10px] font-black " + (robust ? "text-white/80" : "text-[color:var(--muted2)]")}>
+              {robust ? "ON" : "OFF"}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* Main panels */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        {/* Left: ranking list */}
+        <div className="bg-white border border-[color:var(--border)] rounded-3xl p-4 shadow-sm lg:col-span-1">
+          <div className="flex items-center justify-between mb-3">
+            <div className="text-[10px] font-black uppercase tracking-[0.22em] text-[color:var(--muted2)]">
+              Leaderboard
+            </div>
+            <div className="text-[10px] font-black uppercase tracking-[0.14em] text-[color:var(--muted2)]">
+              {viewLabel}
+            </div>
+          </div>
+
+          <div className="space-y-2 max-h-[420px] overflow-y-auto custom-scrollbar pr-1">
+            {top.map((m, idx) => {
+              const activeRow = m.id === activeId;
+
+              const shown =
+                view === "HOT"
+                  ? `+${m.delta1m}`
+                  : view === "SUSTAINED"
+                  ? `+${Math.round(m.momentumScore)}`
+                  : `${m.currentCitations}`;
+
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setSelectedId(m.id)}
+                  className={
+                    "w-full text-left rounded-2xl border px-3 py-3 transition " +
+                    (activeRow
+                      ? "border-black bg-black text-white"
+                      : "border-[color:var(--border)] hover:border-black")
+                  }
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="font-black leading-snug">
+                      {idx + 1}. {m.title}
+                      <div className={"mt-1 text-[12px] font-semibold " + (activeRow ? "text-white/80" : "text-[color:var(--muted)]")}>
+                        {m.journal} {m.year}
+                      </div>
+                      {m.qualityFlag !== "OK" && (
+                        <div className={"mt-2 text-[10px] font-black uppercase tracking-[0.14em] " + (activeRow ? "text-white/70" : "text-amber-600")}>
+                          {m.qualityFlag === "SUSPECT_JUMP" ? "Check spike" : m.qualityFlag === "MISSING" ? "Missing month" : "Low coverage"}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className={"shrink-0 text-sm font-black tabular-nums " + (activeRow ? "text-white" : "text-[color:var(--text)]")}>
+                      {shown}
+                    </div>
+                  </div>
+
+                  {/* show robust-adjusted score only if robust is ON (researchers may care) */}
+                  {robust && (
+                    <div className={"mt-2 text-[11px] font-semibold " + (activeRow ? "text-white/70" : "text-[color:var(--muted)]")}>
+                      robust score: {Math.round(m._score)}
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-3 text-[12px] text-[color:var(--muted)] font-semibold">
+            Robust ranking is a <span className="font-black">sanity check</span>: if the top changes a lot when OFF, your conclusions are sensitive to data issues.
+          </div>
+        </div>
+
+        {/* Right: evidence */}
+        <div className="bg-white border border-[color:var(--border)] rounded-3xl p-4 shadow-sm lg:col-span-2">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <div className="text-[10px] font-black uppercase tracking-[0.22em] text-[color:var(--muted2)]">
+                Evidence
+              </div>
+              <div className="mt-2 text-lg font-black text-[color:var(--text)]">
+                {active ? active.title : "—"}
+                {badgeForQuality(active?.qualityFlag)}
+              </div>
+              <div className="mt-1 text-sm text-[color:var(--muted)] font-semibold">
+                {metricLine}
+              </div>
+            </div>
+
+            {activePaper?.url && (
+              <a
+                href={activePaper.url}
+                target="_blank"
+                rel="noreferrer"
+                className="shrink-0 inline-flex items-center gap-2 bg-black text-white rounded-full px-4 py-2 text-[10px] font-black uppercase tracking-[0.14em]"
+              >
+                Open
+              </a>
+            )}
+          </div>
+
+          <div className="mt-4 h-[320px]">
+            {activeId ? <CitationTrendChart paperId={activeId} /> : null}
+          </div>
+
+          <div className="mt-4 flex flex-wrap gap-3 text-[12px] text-[color:var(--muted)] font-semibold">
+            <div>
+              OK series: <span className="font-black text-[color:var(--text)]">{qualitySummary.counts.OK}</span> / {qualitySummary.counts.TOTAL}
+            </div>
+            <div>
+              Suspect: <span className="font-black text-[color:var(--text)]">{qualitySummary.counts.SUSPECT_JUMP}</span>
+            </div>
+            <div>
+              Missing: <span className="font-black text-[color:var(--text)]">{qualitySummary.counts.MISSING}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+
 
 export default function DashboardPage() {
   const totalPapers = papers.length;
@@ -450,7 +733,7 @@ const ttfcDist = useMemo(() => {
     const map = new Map(); // authorLower -> canonical
     for (const p of papers) {
       for (const a of splitAuthors(p)) {
-        const k = a.toLowerCase();
+        const k = normalizeAuthorName(a).toLowerCase();
         if (!map.has(k)) map.set(k, a);
       }
     }
@@ -498,6 +781,8 @@ const [author, setAuthor] = useState(() => authorOptions[0] || "");
           {totalPapers} papers
         </div>
       </div>
+
+      <ResearchPulse />
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
         <Kpi icon={Database} label="Papers indexed" value={totalPapers} />

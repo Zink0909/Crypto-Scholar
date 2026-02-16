@@ -3,9 +3,20 @@ import { ExternalLink, BarChart3, Calendar, User, FileText } from "lucide-react"
 import CitationTrendChart from "./CitationTrendChart.jsx";
 
 export default function PaperCard({ paper, expanded, onToggle }) {
-  const kws = String(paper.keywords || "")
-    .split(";")
-    .map((x) => x.trim())
+  // authors/keywords are now arrays in papers.ts; keep backward-compat just in case
+  const authorsText = Array.isArray(paper.authors)
+    ? paper.authors.filter(Boolean).join(", ")
+    : String(paper.authors || "");
+
+  const allKeywords = Array.isArray(paper.keywords)
+    ? paper.keywords.filter(Boolean)
+    : String(paper.keywords || "")
+        .split(";")
+        .map((x) => x.trim())
+        .filter(Boolean);
+
+  const kws = allKeywords
+    .map((x) => String(x).trim())
     .filter(Boolean)
     .slice(0, 6);
 
@@ -44,7 +55,7 @@ export default function PaperCard({ paper, expanded, onToggle }) {
             <div className="mt-2.5 flex items-start gap-2.5">
               <User size={16} className="text-slate-300 mt-0.5 flex-shrink-0" />
               <p className="text-[13px] text-[color:var(--muted)] font-semibold leading-relaxed">
-                {paper.authors}
+                {authorsText}
               </p>
             </div>
 
@@ -58,7 +69,7 @@ export default function PaperCard({ paper, expanded, onToggle }) {
                     {kw}
                   </span>
                 ))}
-                {String(paper.keywords || "").split(";").filter(Boolean).length > kws.length && (
+                {allKeywords.length > kws.length && (
                   <span className="text-[10px] px-2.5 py-1 rounded-full border border-[color:var(--border2)] bg-slate-50 text-[color:var(--muted)] font-black uppercase tracking-[0.18em]">
                     +more
                   </span>

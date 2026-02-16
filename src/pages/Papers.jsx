@@ -20,15 +20,33 @@ export default function PapersPage() {
 
   const filteredPapers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+
     return PAPERS_DATABASE.filter((paper) => {
-      const matchesJournal = selectedJournal === "All Journals" || paper.journal === selectedJournal;
+      const matchesJournal =
+        selectedJournal === "All Journals" || paper.journal === selectedJournal;
 
-      const title = (paper.title || "").toLowerCase();
-      const authors = (paper.authors || "").toLowerCase();
-      const keywords = (paper.keywords || "").toLowerCase();
-      const id = (paper.id || "").toLowerCase();
+      const title = String(paper.title || "").toLowerCase();
 
-      const matchesSearch = !q || title.includes(q) || authors.includes(q) || keywords.includes(q) || id.includes(q);
+      // ✅ authors/keywords are now arrays in papers.ts; keep backward-compat just in case
+      const authorsText = Array.isArray(paper.authors)
+        ? paper.authors.join(" ")
+        : String(paper.authors || "");
+      const keywordsText = Array.isArray(paper.keywords)
+        ? paper.keywords.join(" ")
+        : String(paper.keywords || "");
+
+      const authors = authorsText.toLowerCase();
+      const keywords = keywordsText.toLowerCase();
+
+      const id = String(paper.id || "").toLowerCase();
+
+      const matchesSearch =
+        !q ||
+        title.includes(q) ||
+        authors.includes(q) ||
+        keywords.includes(q) ||
+        id.includes(q);
+
       return matchesJournal && matchesSearch;
     });
   }, [selectedJournal, searchQuery]);
@@ -38,7 +56,10 @@ export default function PapersPage() {
     setExpandedPaper(null);
   }, [selectedJournal, searchQuery]);
 
-  const totalPages = useMemo(() => Math.max(1, Math.ceil(filteredPapers.length / PAGE_SIZE)), [filteredPapers.length]);
+  const totalPages = useMemo(
+    () => Math.max(1, Math.ceil(filteredPapers.length / PAGE_SIZE)),
+    [filteredPapers.length]
+  );
 
   const pagePapers = useMemo(() => {
     const start = (page - 1) * PAGE_SIZE;
@@ -82,8 +103,13 @@ export default function PapersPage() {
                           : "bg-white text-[color:var(--muted)] border-transparent hover:bg-slate-50 hover:border-[color:var(--border2)]",
                       ].join(" ")}
                     >
-                      <span className="truncate pr-4 text-[13px] font-semibold">{journal}</span>
-                      <ChevronRight size={14} className={active ? "opacity-100" : "opacity-30"} />
+                      <span className="truncate pr-4 text-[13px] font-semibold">
+                        {journal}
+                      </span>
+                      <ChevronRight
+                        size={14}
+                        className={active ? "opacity-100" : "opacity-30"}
+                      />
                     </button>
                   );
                 })}
@@ -134,10 +160,15 @@ export default function PapersPage() {
 
               <div className="flex items-center justify-between md:justify-end gap-3">
                 <div className="text-[10px] font-black uppercase tracking-[0.22em] text-[color:var(--muted2)]">
-                  Showing <span className="text-[color:var(--text)]">{filteredPapers.length}</span>
+                  Showing{" "}
+                  <span className="text-[color:var(--text)]">
+                    {filteredPapers.length}
+                  </span>
                 </div>
                 <div className="text-[10px] font-black uppercase tracking-[0.22em] text-[color:var(--muted2)]">
-                  Page <span className="text-[color:var(--text)]">{page}</span>/<span className="text-[color:var(--text)]">{totalPages}</span>
+                  Page{" "}
+                  <span className="text-[color:var(--text)]">{page}</span>/
+                  <span className="text-[color:var(--text)]">{totalPages}</span>
                 </div>
               </div>
             </div>
@@ -150,13 +181,17 @@ export default function PapersPage() {
                   key={paper.id}
                   paper={paper}
                   expanded={expandedPaper === paper.id}
-                  onToggle={() => setExpandedPaper(expandedPaper === paper.id ? null : paper.id)}
+                  onToggle={() =>
+                    setExpandedPaper(expandedPaper === paper.id ? null : paper.id)
+                  }
                 />
               ))
             ) : (
               <div className="py-20 text-center bg-white border border-dashed border-[color:var(--border)] rounded-3xl">
                 <Search size={40} className="text-slate-200 mx-auto mb-6" />
-                <h3 className="text-xl font-black text-[color:var(--text)] mb-2">No results found</h3>
+                <h3 className="text-xl font-black text-[color:var(--text)] mb-2">
+                  No results found
+                </h3>
                 <p className="text-[13px] text-[color:var(--muted)] font-semibold max-w-md mx-auto">
                   Try adjusting your search terms or select another journal.
                 </p>
@@ -168,7 +203,8 @@ export default function PapersPage() {
           {filteredPapers.length > 0 && (
             <div className="mt-8 flex flex-col items-center gap-3">
               <div className="text-[10px] font-black uppercase tracking-[0.22em] text-[color:var(--muted2)]">
-                Showing {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, filteredPapers.length)} of {filteredPapers.length}
+                Showing {(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, filteredPapers.length)} of{" "}
+                {filteredPapers.length}
               </div>
 
               <div className="flex items-center gap-2">
